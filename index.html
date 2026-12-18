@@ -2,7 +2,10 @@
 <html lang="fr">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#fdf6ec">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Crect width=%22100%22 height=%22100%22 rx=%2224%22 fill=%22%23ff5a4e%22/%3E%3Ctext x=%2250%22 y=%2272%22 font-size=%2264%22 text-anchor=%22middle%22 fill=%22white%22 font-family=%22Arial%22 font-weight=%22bold%22%3EB%3C/text%3E%3C/svg%3E">
 <title>Petit Bac — en ligne à 2</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -59,12 +62,14 @@
         </label>
       </div>
       <label class="check"><input type="checkbox" id="set-hard" checked> Exclure les lettres difficiles (K, Q, W, X, Y, Z)</label>
-      <h3>Catégories</h3>
+      <div class="cathead"><h3>Catégories</h3><span class="count" id="cat-count"></span></div>
+      <p class="muted small" id="cat-help">Touche une catégorie pour l'ajouter ou la retirer de la partie.</p>
       <div class="chips" id="cat-list"></div>
-      <div class="linkrow">
-        <input id="cat-new" maxlength="24" placeholder="Ajouter une catégorie…">
-        <button id="btn-cat-add" class="btn">Ajouter</button>
+      <div class="linkrow" id="cat-add">
+        <input id="cat-new" maxlength="28" placeholder="Créer ta catégorie…" enterkeyhint="done">
+        <button id="btn-cat-add" class="btn">+ Ajouter</button>
       </div>
+      <p class="muted small" id="cat-order"></p>
     </div>
     <p class="muted center" id="lobby-wait"></p>
     <button id="btn-start" class="btn primary big" disabled>Lancer la partie</button>
@@ -90,15 +95,17 @@
       <div class="timer" id="timer">2:00</div>
     </div>
     <form id="answers" autocomplete="off"></form>
-    <button id="btn-stop" class="btn stop big" disabled>STOP !</button>
-    <p class="muted center">Remplis toutes les cases pour pouvoir crier STOP.</p>
+    <div class="stopbar">
+      <button id="btn-stop" class="btn stop big" disabled>STOP !</button>
+      <p class="muted center small" id="stop-hint">Remplis toutes les cases pour pouvoir crier STOP.</p>
+    </div>
   </section>
 
   <!-- CORRECTION -->
   <section id="v-review" class="view card hidden">
     <h2 id="review-title">Correction</h2>
-    <p class="muted" id="review-sub">Clique sur une réponse pour la valider ou la refuser. Les deux joueurs voient les changements en direct.</p>
-    <div class="tablewrap"><table class="review" id="review-table"></table></div>
+    <p class="muted small" id="review-sub">Touche une réponse pour la valider ou la refuser. Les deux joueurs voient les changements en direct.</p>
+    <div class="review" id="review-table"></div>
     <div class="scorebar" id="review-scores"></div>
     <button id="btn-next" class="btn primary big">Manche suivante</button>
     <p class="muted center" id="review-wait"></p>

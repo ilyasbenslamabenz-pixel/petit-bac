@@ -4,7 +4,13 @@
   "use strict";
 
   const ID_PREFIX = "petitbac-v1-";
-  const DEFAULT_CATS = ["Prénom", "Pays ou ville", "Animal", "Métier", "Fruit ou légume", "Objet", "Marque", "Célébrité"];
+  const DEFAULT_CATS = ["Prénom", "Pays", "Ville", "Animal", "Métier", "Fruit ou légume", "Objet", "Célébrité"];
+  const PRESET_CATS = ["Prénom", "Pays", "Ville", "Animal", "Métier", "Fruit ou légume", "Objet", "Célébrité",
+    "Marque", "Sport", "Film ou série", "Plat ou aliment", "Couleur", "Partie du corps", "Vêtement",
+    "Instrument de musique", "Chanteur ou chanteuse", "Personnage de dessin animé", "Moyen de transport",
+    "Fleur ou plante", "Footballeur", "Boisson", "Jeu ou jouet", "Super-héros", "Pièce de la maison",
+    "Mot anglais", "Verbe", "Adjectif", "Insecte", "Capitale", "Personnage historique", "Dessert"];
+  const MAX_CATS = 14;
   const ALL_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
   const HARD = ["K", "Q", "W", "X", "Y", "Z"];
   const SPIN_MS = 4800;
@@ -146,11 +152,12 @@
   }
 
   /* ---------- logique (hôte uniquement) ---------- */
+  function loadCustom() { try { return (JSON.parse(localStorage.getItem("pb-custom")) || []).slice(0, 20); } catch (e) { return []; } }
   function newState(name) {
     return {
       phase: "lobby", code: "",
       players: [{ name, score: 0 }, null],
-      cats: DEFAULT_CATS.slice(), rounds: 5, time: 120, excludeHard: true,
+      cats: DEFAULT_CATS.slice(), custom: loadCustom(), rounds: 5, time: 120, excludeHard: true,
       round: 0, used: [], letter: null, spin: null, remaining: 0, playId: 0,
       answers: [null, null], valid: null, ready: [false, false], stopper: null, history: [],
     };
@@ -268,8 +275,15 @@
     $("settings").classList.toggle("readonly", !isHost);
     $("set-rounds").value = S.rounds; $("set-time").value = S.time; $("set-hard").checked = S.excludeHard;
     $("set-rounds").disabled = $("set-time").disabled = $("set-hard").disabled = !isHost;
-    $("cat-new").parentElement.classList.toggle("hidden", !isHost);
-    $("cat-list").innerHTML = S.cats.map((c, i) => `<span class="chip">${esc(c)}<button data-i="${i}" title="Retirer">×</button></span>`).join("");
+    $("cat-add").classList.toggle("hidden", !isHost);
+    const pool = PRESET_CATS.concat(S.custom || []);
+    S.cats.forEach((c) => { if (!pool.includes(c)) pool.push(c); });
+    $("cat-count").textContent = `${S.cats.length} / ${MAX_CATS} choisies`;
+    $("cat-list").innerHTML = pool.map((c) => {
+      const on = S.cats.includes(c), mine = (S.custom || []).includes(c);
+      return `<button type="button" class="chip ${on ? "on" : ""} ${mine ? "mine" : ""}" data-c="${esc(c)}" ${isHost ? "" : "disabled"}>${on ? "✓ " : ""}${esc(c)}${mine && isHost ? `<span class="del" data-del="${esc(c)}" title="Supprimer">×</span>` : ""}</button>`;
+    }).join("");
+    $("cat-order").innerHTML = S.cats.length ? "Dans la partie : " + S.cats.map(esc).join(" · ") : "Aucune catégorie choisie.";
     $("btn-start").classList.toggle("hidden", !isHost);
     $("btn-start").disabled = !S.players[1] || S.cats.length === 0;
     $("lobby-wait").textContent = isHost
@@ -283,14 +297,35 @@
   $("set-time").onchange = (e) => setSettings({ time: +e.target.value });
   $("set-hard").onchange = (e) => setSettings({ excludeHard: e.target.checked });
   $("cat-list").onclick = (e) => {
-    const b = e.target.closest("button"); if (!b || !isHost) return;
-    const cats = S.cats.slice(); cats.splice(+b.dataset.i, 1); setSettings({ cats });
+    if (!isHost) return;
+    const del = e.target.closest("[data-del]");
+    if (del) {
+      const c = del.dataset.del;
+      const custom = S.custom.filter((x) => x !== c);
+      localStorage.setItem("pb-custom", JSON.stringify(custom));
+      return setSettings({ custom, cats: S.cats.filter((x) => x !== c) });
+    }
+    const b = e.target.closest("button.chip"); if (!b) return;
+    const c = b.dataset.c;
+    if (S.cats.includes(c)) return setSettings({ cats: S.cats.filter((x) => x !== c) });
+    if (S.cats.length >= MAX_CATS) return toast(MAX_CATS + " catégories maximum.");
+    setSettings({ cats: S.cats.concat(c) });
   };
   const addCat = () => {
-    const v = $("cat-new").value.trim().slice(0, 24); if (!v || !isHost) return;
-    if (S.cats.some((c) => norm(c) === norm(v))) return toast("Catégorie déjà présente.");
-    if (S.cats.length >= 14) return toast("14 catégories maximum.");
-    setSettings({ cats: S.cats.concat(v) }); $("cat-new").value = "";
+    let v = $("cat-new").value.trim().replace(/\s+/g, " ").slice(0, 28); if (!v || !isHost) return;
+    v = v.charAt(0).toUpperCase() + v.slice(1);
+    const pool = PRESET_CATS.concat(S.custom);
+    const existing = pool.find((c) => norm(c) === norm(v));
+    $("cat-new").value = "";
+    if (existing) {
+      if (S.cats.includes(existing)) return toast("Catégorie déjà choisie.");
+      if (S.cats.length >= MAX_CATS) return toast(MAX_CATS + " catégories maximum.");
+      return setSettings({ cats: S.cats.concat(existing) });
+    }
+    const custom = S.custom.concat(v).slice(-20);
+    localStorage.setItem("pb-custom", JSON.stringify(custom));
+    setSettings({ custom, cats: S.cats.length < MAX_CATS ? S.cats.concat(v) : S.cats });
+    toast(`« ${v} » ajoutée !`);
   };
   $("btn-cat-add").onclick = addCat;
   $("cat-new").addEventListener("keydown", (e) => { if (e.key === "Enter") addCat(); });
@@ -387,10 +422,10 @@
     const form = $("answers");
     if (key !== lastPlayKey) {
       lastPlayKey = key;
-      form.innerHTML = S.cats.map((c, i) => `<label>${esc(c)}<input data-i="${i}" maxlength="40" placeholder="${esc(S.letter)}…" autocapitalize="words" spellcheck="false"></label>`).join("");
+      form.innerHTML = S.cats.map((c, i) => `<label>${esc(c)}<input data-i="${i}" maxlength="40" placeholder="${esc(S.letter)}…" autocapitalize="words" autocorrect="off" spellcheck="false" enterkeyhint="next"></label>`).join("");
       localEndsAt = S.time > 0 ? Date.now() + S.remaining : 0;
       updateStop();
-      const first = form.querySelector("input"); if (first) first.focus();
+      const first = form.querySelector("input"); if (first && matchMedia("(pointer:fine)").matches) first.focus();
       clearInterval(timerT); timerT = setInterval(updateTimer, 250); updateTimer();
     }
     if (S.phase === "collect") {
@@ -420,7 +455,9 @@
       i.classList.toggle("ok", !!i.value.trim() && startsWith(i.value, S.letter));
       i.classList.toggle("bad", !!i.value.trim() && !startsWith(i.value, S.letter));
     });
-    $("btn-stop").disabled = S.phase !== "play" || ins.some((i) => !i.value.trim());
+    const left = ins.filter((i) => !i.value.trim()).length;
+    $("btn-stop").disabled = S.phase !== "play" || left > 0;
+    $("stop-hint").textContent = left ? `Encore ${left} case${left > 1 ? "s" : ""} à remplir pour crier STOP.` : "Tout est rempli : crie STOP !";
   }
   $("answers").addEventListener("input", updateStop);
   $("answers").addEventListener("submit", (e) => e.preventDefault());
@@ -435,14 +472,13 @@
   function renderReview() {
     const { pts, tot } = points();
     $("review-title").textContent = `Correction — lettre ${S.letter}`;
-    const head = `<tr><th>Catégorie</th><th>${esc(pname(0))}${me === 0 ? " (toi)" : ""}</th><th>${esc(pname(1))}${me === 1 ? " (toi)" : ""}</th></tr>`;
-    const rows = S.cats.map((c, i) => `<tr><td class="cat">${esc(c)}</td>${[0, 1].map((p) => {
-      const a = S.answers[p][i];
-      if (!a) return `<td><div class="ans empty"><span class="txt">—</span><span class="pts">0</span></div></td>`;
+    const cell = (p, i) => {
+      const a = S.answers[p][i], who = `<span class="who p${p}">${esc(pname(p))}${me === p ? " (toi)" : ""}</span>`;
+      if (!a) return `<div class="ans empty">${who}<span class="row"><span class="txt">—</span><span class="pts">0</span></span></div>`;
       const ok = S.valid[p][i];
-      return `<td><button class="ans ${ok ? "valid" : "invalid"}" data-p="${p}" data-c="${i}" title="Cliquer pour ${ok ? "refuser" : "valider"}"><span class="txt">${esc(a)}</span><span class="pts">${ok ? "+" + pts[p][i] : "✗"}</span></button></td>`;
-    }).join("")}</tr>`).join("");
-    $("review-table").innerHTML = head + rows;
+      return `<button class="ans ${ok ? "valid" : "invalid"}" data-p="${p}" data-c="${i}">${who}<span class="row"><span class="txt">${esc(a)}</span><span class="pts">${ok ? "+" + pts[p][i] : "✗"}</span></span></button>`;
+    };
+    $("review-table").innerHTML = S.cats.map((c, i) => `<div class="rcat"><div class="rname">${esc(c)}</div><div class="rpair">${cell(0, i)}${cell(1, i)}</div></div>`).join("");
     $("review-scores").innerHTML = [0, 1].map((p) => `<div class="score p${p}">${esc(pname(p))}<b>+${tot[p]}</b><small>Total : ${S.players[p].score + tot[p]} pts</small></div>`).join("");
     const last = S.round >= S.rounds || available().length === 0;
     $("btn-next").textContent = last ? "Voir les résultats" : "Manche suivante";
