@@ -14,9 +14,8 @@
   const ALL_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
   const HARD = ["K", "Q", "W", "X", "Y", "Z"];
   const SPIN_MS = 4800;
-  // Couleurs du cahier : stylo rouge, papier, stylo bleu, surligneur
-  const COLORS = ["#e5322d", "#ffffff", "#1f4fd6", "#ffd83a"];
-  const ON_COLOR = ["#ffffff", "#141414", "#ffffff", "#141414"];
+  // Roue : six couleurs vives qui ressortent sur le fond sombre
+  const COLORS = ["#ff5a5f", "#ff9f43", "#ffc93c", "#3ddc97", "#4da3ff", "#9b7bff"];
   const BONUS_FULL = 10, BONUS_STOP = 5;
 
   const $ = (id) => document.getElementById(id);
@@ -459,22 +458,22 @@
   /* --- roue --- */
   const cv = $("wheel"), ctx = cv.getContext("2d");
   function drawWheel(letters, rot, lit = -1) {
-    const W = cv.width, c = W / 2, R = W / 2 - 14, n = letters.length, seg = (Math.PI * 2) / n;
-    // nombre de couleurs adapté pour que deux voisins (même le premier et le dernier) ne se ressemblent pas
-    const k = n % 4 === 1 ? 3 : 4, cols = k === 3 ? [0, 1, 2] : [0, 1, 2, 3];
+    const W = cv.width, c = W / 2, R = W / 2 - 18, n = letters.length, seg = (Math.PI * 2) / n;
+    // nombre de couleurs choisi pour que le premier et le dernier secteur ne soient jamais identiques
+    const k = [6, 5, 4].find((x) => n % x !== 1) || 6;
     ctx.clearRect(0, 0, W, W);
     ctx.save(); ctx.translate(c, c);
+    ctx.beginPath(); ctx.arc(0, 0, R + 14, 0, Math.PI * 2); ctx.fillStyle = "#24242c"; ctx.fill();
     for (let i = 0; i < n; i++) {
-      const a0 = rot + i * seg - Math.PI / 2, ci = cols[i % cols.length];
+      const a0 = rot + i * seg - Math.PI / 2;
       ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, R, a0, a0 + seg); ctx.closePath();
-      ctx.fillStyle = i === lit ? "#141414" : COLORS[ci]; ctx.fill();
-      ctx.strokeStyle = "#141414"; ctx.lineWidth = 3; ctx.stroke();
+      ctx.fillStyle = i === lit ? "#ffffff" : COLORS[i % k]; ctx.fill();
+      ctx.strokeStyle = "#121216"; ctx.lineWidth = 4; ctx.stroke();
       ctx.save(); ctx.rotate(a0 + seg / 2); ctx.translate(R * 0.8, 0); ctx.rotate(Math.PI / 2);
-      ctx.font = `900 ${Math.min(50, 640 / n + 14)}px Archivo, Arial, sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      ctx.fillStyle = i === lit ? "#ffd83a" : ON_COLOR[ci]; ctx.fillText(letters[i], 0, 0);
+      ctx.font = `800 ${Math.min(48, 620 / n + 14)}px Outfit, system-ui, sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillStyle = "#121216"; ctx.fillText(letters[i], 0, 1);
       ctx.restore();
     }
-    ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2); ctx.lineWidth = 8; ctx.strokeStyle = "#141414"; ctx.stroke();
     ctx.restore();
   }
   let idleT = null;
@@ -676,6 +675,14 @@
   }
   $("btn-again").onclick = () => { $("btn-again").disabled = true; send({ t: "ready" }); };
 
+  // accueil : les tuiles de lettres changent comme une machine à sous
+  const slotLetters = ALL_LETTERS.filter((l) => !HARD.includes(l));
+  setInterval(() => {
+    if (!$("v-home") || $("v-home").classList.contains("hidden") || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const tiles = document.querySelectorAll(".slot"), t = tiles[Math.floor(Math.random() * tiles.length)];
+    t.classList.remove("flip"); void t.offsetWidth; t.classList.add("flip");
+    setTimeout(() => (t.textContent = slotLetters[Math.floor(Math.random() * slotLetters.length)]), 170);
+  }, 900);
   drawWheel(ALL_LETTERS.filter((l) => !HARD.includes(l)), 0);
   document.fonts && document.fonts.ready.then(() => { if (!S) drawWheel(ALL_LETTERS.filter((l) => !HARD.includes(l)), 0); else if (S.phase === "spin") { lastSpinId = null; renderSpin(); } });
   resume();

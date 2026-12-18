@@ -3,20 +3,21 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#ffffff">
+<meta name="theme-color" content="#121216">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>Petit Bac à deux</title>
 <meta name="description" content="Le petit bac à deux, à distance et en temps réel : roue des lettres, catégories au choix, correction ensemble.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Crect width=%22100%22 height=%22100%22 fill=%22%23e5322d%22/%3E%3Ctext x=%2250%22 y=%2276%22 font-size=%2272%22 text-anchor=%22middle%22 fill=%22white%22 font-family=%22Arial Black,Arial%22 font-weight=%22900%22%3EB%3C/text%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Crect width=%22100%22 height=%22100%22 rx=%2224%22 fill=%22%23ff5a5f%22/%3E%3Ctext x=%2250%22 y=%2276%22 font-size=%2272%22 text-anchor=%22middle%22 fill=%22white%22 font-family=%22Arial Black,Arial%22 font-weight=%22900%22%3EB%3C/text%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&family=Caveat:wght@500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 
 <header class="top">
-  <div class="brand">Petit Bac</div>
+  <div class="brand"><span class="mark">B</span>Petit Bac</div>
   <div class="topright">
     <div id="status" class="status off"><span class="led"></span><span id="status-txt">Hors ligne</span></div>
     <button id="btn-leave" class="leave hidden" title="Quitter la partie">Quitter</button>
@@ -35,15 +36,9 @@
   <!-- ACCUEIL -->
   <section id="v-home" class="view">
     <div class="hero">
-      <h1>Le petit bac,<br>à deux, à distance.</h1>
-      <div class="sheet" aria-hidden="true">
-        <table>
-          <tr><th>Lettre</th><th>Prénom</th><th>Pays</th><th>Animal</th><th>Métier</th><th>Points</th></tr>
-          <tr><td class="l">M</td><td>Marius</td><td>Maroc</td><td><s>Mouton</s> Mulot</td><td>Menuisier</td><td class="pts">55</td></tr>
-          <tr><td class="l">C</td><td>Chloé</td><td>Chili</td><td><mark>Caméléon</mark></td><td>Cuisinier</td><td class="pts">45</td></tr>
-          <tr><td class="l">B</td><td></td><td></td><td></td><td></td><td></td></tr>
-        </table>
-      </div>
+      <div class="slots" aria-hidden="true"><span class="slot">P</span><span class="slot hot">B</span><span class="slot">C</span></div>
+      <h1>Le petit bac,<br>à deux, en direct.</h1>
+      <p class="lead">Tourne la roue, remplis tes catégories avant ton adversaire et crie STOP.</p>
     </div>
     <div class="card home-card">
       <p id="home-msg">Crée une partie et envoie le lien à ton adversaire.</p>
@@ -101,7 +96,7 @@
 
     <div class="card rules">
       <h3 class="sec">Barème</h3>
-      <div class="rule"><span class="pt hl">15</span><div><b>Réponse unique</b><small>Tu es le seul à avoir répondu</small></div></div>
+      <div class="rule"><span class="pt top">15</span><div><b>Réponse unique</b><small>Tu es le seul à avoir répondu</small></div></div>
       <div class="rule"><span class="pt">10</span><div><b>Réponse différente</b><small>Vous avez répondu tous les deux, mais pas pareil</small></div></div>
       <div class="rule"><span class="pt">5</span><div><b>Même réponse</b><small>Vous avez eu la même idée</small></div></div>
       <div class="rule"><span class="pt">+10</span><div><b>Carton plein</b><small>Toutes tes réponses de la manche sont valides</small></div></div>
@@ -118,7 +113,7 @@
       <canvas id="wheel" width="640" height="640"></canvas>
       <div class="hub" id="hub">?</div>
     </div>
-    <button id="btn-spin" class="btn yellow big">Tourner la roue</button>
+    <button id="btn-spin" class="btn primary big">Tourner la roue</button>
     <p class="muted center small" id="spin-msg"></p>
     <div class="used" id="used-letters"></div>
   </section>
