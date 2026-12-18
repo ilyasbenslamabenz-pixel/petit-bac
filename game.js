@@ -14,8 +14,9 @@
   const ALL_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
   const HARD = ["K", "Q", "W", "X", "Y", "Z"];
   const SPIN_MS = 4800;
-  // Roue : même famille de teintes que l'interface (corail, abricot, or, menthe, sarcelle, ciel, indigo, prune)
-  const COLORS = ["#ef5b4b", "#f5874f", "#f2b33d", "#2bb07f", "#1f9e9a", "#4aa3df", "#5161e8", "#8a5be0"];
+  // Couleurs du cahier : stylo rouge, papier, stylo bleu, surligneur
+  const COLORS = ["#e5322d", "#ffffff", "#1f4fd6", "#ffd83a"];
+  const ON_COLOR = ["#ffffff", "#141414", "#ffffff", "#141414"];
   const BONUS_FULL = 10, BONUS_STOP = 5;
 
   const $ = (id) => document.getElementById(id);
@@ -376,7 +377,7 @@
       else $("sb-score" + p).textContent = v;
       shown[p] = v;
     });
-    $("sb-round").textContent = phase === "end" ? "Terminé" : `Manche ${S.round}/${S.rounds}`;
+    $("sb-round").innerHTML = phase === "end" ? "Fin" : `<span class="lbl">Manche </span>${S.round}/${S.rounds}`;
   }
   function countUp(el, from, to, ms = 900) {
     const t0 = performance.now();
@@ -457,52 +458,27 @@
 
   /* --- roue --- */
   const cv = $("wheel"), ctx = cv.getContext("2d");
-  function shade(hex, k) { // k<0 assombrit, k>0 éclaircit
-    const n = parseInt(hex.slice(1), 16), f = (c) => Math.round(k < 0 ? c * (1 + k) : c + (255 - c) * k);
-    return `rgb(${f(n >> 16)},${f((n >> 8) & 255)},${f(n & 255)})`;
-  }
   function drawWheel(letters, rot, lit = -1) {
-    const W = cv.width, c = W / 2, R = W / 2 - 34, n = letters.length, seg = (Math.PI * 2) / n;
+    const W = cv.width, c = W / 2, R = W / 2 - 14, n = letters.length, seg = (Math.PI * 2) / n;
+    // nombre de couleurs adapté pour que deux voisins (même le premier et le dernier) ne se ressemblent pas
+    const k = n % 4 === 1 ? 3 : 4, cols = k === 3 ? [0, 1, 2] : [0, 1, 2, 3];
     ctx.clearRect(0, 0, W, W);
     ctx.save(); ctx.translate(c, c);
-    // jante
-    let g = ctx.createLinearGradient(0, -c, 0, c); g.addColorStop(0, "#2d2950"); g.addColorStop(1, "#141226");
-    ctx.beginPath(); ctx.arc(0, 0, R + 28, 0, Math.PI * 2); ctx.fillStyle = g; ctx.fill();
-    ctx.beginPath(); ctx.arc(0, 0, R + 6, 0, Math.PI * 2); ctx.fillStyle = "#f2b33d"; ctx.fill();
-    // ampoules
-    const bulbs = 24, phase = Math.floor(performance.now() / 160) % 2;
-    for (let i = 0; i < bulbs; i++) {
-      const a = (i / bulbs) * Math.PI * 2, on = (i + phase) % 2 === 0;
-      ctx.beginPath(); ctx.arc(Math.cos(a) * (R + 17), Math.sin(a) * (R + 17), 5.5, 0, Math.PI * 2);
-      ctx.fillStyle = on ? "#fff4cf" : "#8a7a4c"; ctx.shadowColor = on ? "#ffd776" : "transparent"; ctx.shadowBlur = on ? 12 : 0; ctx.fill();
-    }
-    ctx.shadowBlur = 0;
-    // secteurs
     for (let i = 0; i < n; i++) {
-      const a0 = rot + i * seg - Math.PI / 2, col = COLORS[i % COLORS.length];
-      const rg = ctx.createRadialGradient(0, 0, R * 0.15, 0, 0, R);
-      rg.addColorStop(0, shade(col, 0.28)); rg.addColorStop(1, i === lit ? shade(col, 0.15) : col);
+      const a0 = rot + i * seg - Math.PI / 2, ci = cols[i % cols.length];
       ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, R, a0, a0 + seg); ctx.closePath();
-      ctx.fillStyle = rg; ctx.fill();
-      ctx.strokeStyle = "rgba(255,255,255,.7)"; ctx.lineWidth = 2.5; ctx.stroke();
-      ctx.save(); ctx.rotate(a0 + seg / 2);
-      ctx.translate(R * 0.79, 0); ctx.rotate(Math.PI / 2);
-      ctx.font = `700 ${Math.min(46, 600 / n + 14)}px Fredoka, sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      ctx.fillStyle = "rgba(0,0,0,.18)"; ctx.fillText(letters[i], 0, 2.5);
-      ctx.fillStyle = "#fff"; ctx.fillText(letters[i], 0, 0);
+      ctx.fillStyle = i === lit ? "#141414" : COLORS[ci]; ctx.fill();
+      ctx.strokeStyle = "#141414"; ctx.lineWidth = 3; ctx.stroke();
+      ctx.save(); ctx.rotate(a0 + seg / 2); ctx.translate(R * 0.8, 0); ctx.rotate(Math.PI / 2);
+      ctx.font = `900 ${Math.min(50, 640 / n + 14)}px Archivo, Arial, sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillStyle = i === lit ? "#ffd83a" : ON_COLOR[ci]; ctx.fillText(letters[i], 0, 0);
       ctx.restore();
     }
-    // reflet
-    const sh = ctx.createLinearGradient(0, -R, 0, R); sh.addColorStop(0, "rgba(255,255,255,.22)"); sh.addColorStop(.5, "rgba(255,255,255,0)");
-    ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2); ctx.fillStyle = sh; ctx.fill();
+    ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2); ctx.lineWidth = 8; ctx.strokeStyle = "#141414"; ctx.stroke();
     ctx.restore();
   }
   let idleT = null;
-  function idleWheel(letters) { // ampoules qui clignotent au repos
-    cancelAnimationFrame(idleT);
-    const f = () => { if (S && S.phase === "spin" && !S.spin) { drawWheel(letters, wheelRot); idleT = requestAnimationFrame(f); } };
-    idleT = requestAnimationFrame(f);
-  }
+  function idleWheel() {}
   function renderSpin() {
     $("used-letters").innerHTML = S.used.map((l) => `<span>${l}</span>`).join("");
     const sp = S.spin;
@@ -539,7 +515,7 @@
       else if (k >= 1) {
         $("hub").textContent = S.letter; $("hub").classList.remove("pop"); void $("hub").offsetWidth; $("hub").classList.add("pop");
         $("spin-msg").textContent = `La lettre est ${S.letter} ! Prépare-toi…`;
-        ding(); confetti(70);
+        ding();
       }
     };
     requestAnimationFrame(frame);
@@ -647,26 +623,26 @@
   $("btn-stop").onclick = () => { $("btn-stop").disabled = true; send({ t: "stop" }); };
 
   /* --- correction --- */
-  const ptClass = (v) => (v === 15 ? "gold" : v === 10 ? "mint" : v === 5 ? "blue" : "zero");
+
   let reviewShown = "";
   function renderReview() {
     const { pts, tot, bonus } = points();
     $("review-letter").textContent = S.letter;
     const cell = (p, i) => {
       const a = S.answers[p][i], who = `<span class="who">${avatar(p)}${esc(pname(p))}${me === p ? " (toi)" : ""}</span>`;
-      if (!a) return `<div class="ans empty">${who}<span class="row"><span class="txt">Pas de réponse</span><span class="pt zero">0</span></span></div>`;
+      if (!a) return `<div class="ans empty">${who}<span class="row"><span class="txt">—</span><span class="pt zero">0</span></span></div>`;
       const ok = S.valid[p][i];
-      return `<button class="ans ${ok ? "valid" : "invalid"}" data-p="${p}" data-c="${i}" aria-label="${ok ? "Refuser" : "Valider"}">${who}<span class="row"><span class="txt">${esc(a)}</span><span class="pt ${ok ? ptClass(pts[p][i]) : "zero"}">${ok ? "+" + pts[p][i] : "✗"}</span></span></button>`;
+      return `<button class="ans ${ok ? "valid" : "invalid"} ${ok && pts[p][i] === 15 ? "u" : ""}" data-p="${p}" data-c="${i}" aria-label="${ok ? "Refuser" : "Valider"}">${who}<span class="row"><span class="txt">${esc(a)}</span><span class="pt">${ok ? "+" + pts[p][i] : "0"}</span></span></button>`;
     };
     $("review-table").innerHTML = S.cats.map((c, i) => `<div class="rcat"><div class="rname">${esc(c)}</div><div class="rpair">${cell(0, i)}${cell(1, i)}</div></div>`).join("");
     $("review-scores").innerHTML = [0, 1].map((p) => `<div class="rs p${p}"><div class="head">${avatar(p)}${esc(pname(p))}</div>
       <div class="gain" id="gain${p}">+${tot[p]}</div>
-      <div class="bonus">${bonus[p].map((b) => `<span>${b.label} +${b.v}</span>`).join("")}</div>
+      <div class="bonus">${bonus[p].map((b) => `<span>${b.v} ${b.label.toLowerCase()}</span>`).join("")}</div>
       <div class="total">Total : ${S.players[p].score + tot[p]} pts</div></div>`).join("");
     const key = S.code + ":" + S.round;
     if (reviewShown !== key) { reviewShown = key; [0, 1].forEach((p) => { const el = $("gain" + p); el.textContent = "+0"; countUp({ set textContent(v) { el.textContent = "+" + v; } }, 0, tot[p], 1100); }); }
     const last = S.round >= S.rounds || available().length === 0;
-    $("btn-next").textContent = last ? "Voir les résultats 🏆" : "Manche suivante →";
+    $("btn-next").textContent = last ? "Voir les résultats" : "Manche suivante";
     $("btn-next").disabled = S.ready[me];
     $("review-wait").textContent = S.ready[me] ? `En attente de ${pname(1 - me)}…` : S.ready[1 - me] ? `${pname(1 - me)} est prêt·e !` : "Les deux joueurs doivent valider pour continuer.";
   }
@@ -681,22 +657,22 @@
   function renderEnd() {
     const s = S.players.map((p) => p.score);
     const winner = s[0] === s[1] ? -1 : s[0] > s[1] ? 0 : 1;
-    $("end-trophy").textContent = winner === -1 ? "🤝" : "🏆";
-    $("end-title").textContent = winner === -1 ? "Égalité parfaite !" : winner === me ? "Victoire ! Bravo 🎉" : `${pname(winner)} remporte la partie !`;
-    $("end-scores").innerHTML = [0, 1].map((p) => `<div class="pod p${p} ${winner === p ? "win" : ""}">${winner === p ? `<span class="crown">👑</span>` : ""}${avatar(p)}<b>${esc(pname(p))}${p === me ? " (toi)" : ""}</b><div class="big">${s[p]}</div><small>points</small></div>`).join("");
+    $("end-trophy").textContent = `Fin de partie · ${S.history.length} manche${S.history.length > 1 ? "s" : ""}`;
+    $("end-title").textContent = winner === -1 ? "Égalité parfaite." : winner === me ? "Tu as gagné." : `${pname(winner)} a gagné.`;
+    $("end-scores").innerHTML = [0, 1].map((p) => `<div class="pod p${p} ${winner === p ? "win" : ""}">${winner === p ? `<span class="tag">Bravo !</span>` : ""}${avatar(p)}<b>${esc(pname(p))}${p === me ? " (toi)" : ""}</b><div class="big">${s[p]}</div><small>points</small></div>`).join("");
     const H = S.history;
     const best = [0, 1].map((p) => Math.max(0, ...H.map((h) => h.pts[p])));
     const uniq = [0, 1].map((p) => H.reduce((a, h) => a + (h.uniq ? h.uniq[p] : 0), 0));
     const full = [0, 1].map((p) => H.filter((h) => h.full && h.full[p]).length);
-    const stat = (label, arr) => `<div class="stat"><b><span style="color:var(--coral-d)">${arr[0]}</span> · <span style="color:var(--indigo-d)">${arr[1]}</span></b><small>${label}</small></div>`;
+    const stat = (label, arr) => `<div class="stat"><b><span style="color:var(--red)">${arr[0]}</span> / <span style="color:var(--blue)">${arr[1]}</span></b><small>${label}</small></div>`;
     $("end-stats").innerHTML = stat("Meilleure manche", best) + stat("Réponses uniques", uniq) + stat("Cartons pleins", full);
     const max = Math.max(1, ...H.map((h) => Math.max(h.pts[0], h.pts[1])));
-    $("end-history").innerHTML = `<div class="legend"><span><i style="background:var(--coral)"></i>${esc(pname(0))}</span><span><i style="background:var(--indigo)"></i>${esc(pname(1))}</span></div>` +
+    $("end-history").innerHTML = `<div class="legend"><span><i style="background:var(--red)"></i>${esc(pname(0))}</span><span><i style="background:var(--blue)"></i>${esc(pname(1))}</span></div>` +
       H.map((h) => `<div class="hrow"><span class="l">${h.letter}</span><div class="bars">${[0, 1].map((p) => `<div class="bar p${p}"><i style="width:${(80 * h.pts[p]) / max}%"></i><span>${h.pts[p]}</span></div>`).join("")}</div></div>`).join("");
     $("btn-again").disabled = S.ready[me];
     $("end-wait").textContent = S.ready[me] ? `En attente de ${pname(1 - me)}…` : S.ready[1 - me] ? `${pname(1 - me)} veut rejouer !` : "";
     const key = S.code + ":" + H.length + ":" + s.join(",");
-    if (endShown !== key) { endShown = key; if (winner === me || winner === -1) setTimeout(() => confetti(180), 300); }
+    if (endShown !== key) { endShown = key; if (winner === me || winner === -1) setTimeout(() => confetti(140), 300); }
   }
   $("btn-again").onclick = () => { $("btn-again").disabled = true; send({ t: "ready" }); };
 
