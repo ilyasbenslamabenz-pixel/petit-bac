@@ -15,7 +15,10 @@
 <body>
 <header class="top">
   <h1>Petit <span>Bac</span></h1>
-  <div id="status" class="status off">Hors ligne</div>
+  <div class="topright">
+    <div id="status" class="status off">Hors ligne</div>
+    <button id="btn-leave" class="leave hidden" title="Quitter la partie">Quitter</button>
+  </div>
 </header>
 
 <main id="app">
@@ -124,7 +127,7 @@
 
 <div id="toast" class="toast"></div>
 
-<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://unpkg.com/mqtt@5.10.4/dist/mqtt.min.js"></script>
 <script src="game.js"></script>
 </body>
 </html>

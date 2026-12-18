@@ -29,6 +29,8 @@ h1, h2, h3, .bigletter, .timer, .hub, .btn.big { font-family: "Fredoka", sans-se
 }
 .top h1 { margin: 0; font-size: 30px; letter-spacing: .5px; }
 .top h1 span { color: var(--accent); }
+.topright { display: flex; gap: 8px; align-items: center; }
+.leave { font: inherit; font-size: 13px; font-weight: 700; border: 0; background: transparent; color: var(--muted); text-decoration: underline; cursor: pointer; padding: 6px 4px; }
 .status {
   font-size: 13px; font-weight: 700; padding: 6px 12px; border-radius: 99px;
   background: #eee; color: var(--muted);

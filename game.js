@@ -1,9 +1,9 @@
-/* Petit Bac — 2 joueurs en temps réel (WebRTC via PeerJS).
-   L'hôte (joueur 0) détient l'état de la partie et le diffuse ; l'invité (joueur 1) envoie ses actions. */
+/* Petit Bac — 2 joueurs en temps réel via un relais MQTT public (WebSocket sécurisé).
+   L'hôte (joueur 0) détient l'état de la partie, le sauvegarde et le publie (message "retenu") ;
+   l'invité (joueur 1) envoie ses actions. Rafraîchir la page reprend la partie. */
 (() => {
   "use strict";
 
-  const ID_PREFIX = "petitbac-v1-";
   const DEFAULT_CATS = ["Prénom", "Pays", "Ville", "Animal", "Métier", "Fruit ou légume", "Objet", "Célébrité"];
   const PRESET_CATS = ["Prénom", "Pays", "Ville", "Animal", "Métier", "Fruit ou légume", "Objet", "Célébrité",
     "Marque", "Sport", "Film ou série", "Plat ou aliment", "Couleur", "Partie du corps", "Vêtement",
@@ -20,15 +20,18 @@
   const params = new URLSearchParams(location.search);
   const joinCode = (params.get("partie") || "").trim().toUpperCase();
 
-  // Options de test : ?peerhost=localhost&peerport=9000
-  const peerOpts = params.get("peerhost")
-    ? { host: params.get("peerhost"), port: +(params.get("peerport") || 9000), path: "/", secure: false }
-    : {};
+  const BROKERS = ["wss://broker.emqx.io:8084/mqtt", "wss://broker.hivemq.com:8884/mqtt", "wss://test.mosquitto.org:8081/mqtt"];
+  const testBroker = params.get("broker");          // test local : ?broker=ws://127.0.0.1:8888
+  const brokerList = testBroker ? [testBroker] : BROKERS;
+  let brokerIdx = Math.min(+(params.get("s") || 0) || 0, brokerList.length - 1);
+  const TOPIC = (c) => "petitbac-fr/v2/" + c;
+  const pid = localStorage.getItem("pb-pid") || (() => { const v = Math.random().toString(36).slice(2, 12); localStorage.setItem("pb-pid", v); return v; })();
 
-  let peer = null, conn = null;
+  let client = null, room = "";
   let isHost = false, me = 0;
   let S = null;             // état partagé (copie locale)
-  let localEndsAt = 0;      // fin du chrono, horloge locale
+  let oppOnline = false;
+  let localEndsAt = 0;
   let lastPlayKey = "";
   let lastSpinId = null;
   let wheelRot = 0, wheelLetters = [];
@@ -50,8 +53,21 @@
     clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("show"), 2600);
   }
   function setStatus(txt, cls) { const s = $("status"); s.textContent = txt; s.className = "status " + cls; }
+  function refreshStatus() {
+    if (!client || !client.connected) return setStatus("Reconnexion…", "wait");
+    if (!S || !S.players[1 - me]) return setStatus(isHost ? "En attente de l'adversaire" : "Connexion à la partie…", "wait");
+    setStatus(oppOnline ? "Connecté" : pname(1 - me) + " hors ligne", oppOnline ? "on" : "off");
+  }
   function show(view) {
     document.querySelectorAll(".view").forEach((v) => v.classList.toggle("hidden", v.id !== "v-" + view));
+  }
+  const store = {
+    get: (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } },
+    set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
+    del: (k) => localStorage.removeItem(k),
+  };
+  function inviteUrl() {
+    return location.origin + location.pathname + "?partie=" + room + (brokerIdx ? "&s=" + brokerIdx : "") + (testBroker ? "&broker=" + encodeURIComponent(testBroker) : "");
   }
 
   /* ---------- accueil ---------- */
@@ -68,97 +84,162 @@
   };
   $("name").addEventListener("keydown", (e) => { if (e.key === "Enter") (joinCode ? $("btn-join") : $("btn-create")).click(); });
 
-  $("btn-create").onclick = () => {
-    const name = getName(); if (!name) return;
-    isHost = true; me = 0;
-    $("btn-create").disabled = true;
+  /* ---------- connexion au relais ---------- */
+  function connect(onFirst, onFail, idx = brokerIdx, tried = 0) {
+    if (typeof mqtt === "undefined") { onFail("Impossible de charger le module réseau. Vérifie ta connexion internet."); return; }
     setStatus("Connexion…", "wait");
-    const roomCode = code();
-    peer = new Peer(ID_PREFIX + roomCode, peerOpts);
-    peer.on("open", () => {
-      S = newState(name);
-      S.code = roomCode;
-      const url = location.origin + location.pathname + "?partie=" + roomCode + (params.get("peerhost") ? "&peerhost=" + params.get("peerhost") + "&peerport=" + (params.get("peerport") || 9000) : "");
-      $("invite-link").value = url;
-      $("invite").classList.remove("hidden");
-      if (navigator.share) $("btn-share").classList.remove("hidden");
-      setStatus("En attente de l'adversaire", "wait");
-      history.replaceState(null, "", location.pathname + location.search);
-      render();
+    const base = TOPIC(room);
+    const c = mqtt.connect(brokerList[idx], {
+      clientId: "pb_" + pid + "_" + Math.random().toString(36).slice(2, 6),
+      clean: true, keepalive: 20, connectTimeout: 7000, reconnectPeriod: 1500, resubscribe: true,
+      will: { topic: base + "/presence/" + me, payload: "0", retain: true, qos: 1 },
     });
-    peer.on("connection", (c) => {
-      if (conn && conn.open) { c.on("open", () => { c.send({ t: "full" }); setTimeout(() => c.close(), 500); }); return; }
-      conn = c; wireConn();
+    let ok = false;
+    const failT = setTimeout(() => {
+      if (ok) return;
+      c.end(true);
+      // le relais ne répond pas : on essaie le suivant (seulement à la création de partie)
+      if (isHost && !S && tried + 1 < brokerList.length) connect(onFirst, onFail, (idx + 1) % brokerList.length, tried + 1);
+      else onFail("Le serveur de jeu ne répond pas. Réessaie dans un instant.");
+    }, 9000);
+    c.on("connect", () => {
+      c.subscribe(isHost ? [base + "/act", base + "/presence/1"] : [base + "/state", base + "/presence/0"], { qos: 1 });
+      c.publish(base + "/presence/" + me, "1", { retain: true, qos: 1 });
+      if (!ok) { ok = true; clearTimeout(failT); brokerIdx = idx; client = c; onFirst(); }
+      else if (isHost) broadcast(); else sendJoinIfNeeded(true);
+      refreshStatus();
     });
-    peer.on("error", peerError);
-    peer.on("disconnected", () => { try { peer.reconnect(); } catch (e) {} });
-  };
-
-  $("btn-join").onclick = () => {
-    const name = getName(); if (!name) return;
-    isHost = false; me = 1;
-    $("btn-join").disabled = true;
-    setStatus("Connexion…", "wait");
-    peer = new Peer(undefined, peerOpts);
-    peer.on("open", () => {
-      conn = peer.connect(ID_PREFIX + joinCode, { reliable: true });
-      wireConn(name);
+    c.on("offline", refreshStatus);
+    c.on("reconnect", () => setStatus("Reconnexion…", "wait"));
+    c.on("message", (topic, payload) => {
+      let m; const txt = payload.toString();
+      if (topic.endsWith("/presence/" + (1 - me))) { oppOnline = txt === "1"; if (S) render(); refreshStatus(); return; }
+      try { m = JSON.parse(txt); } catch (e) { return; }
+      if (topic.endsWith("/act")) onAct(m); else if (topic.endsWith("/state")) onState(m);
     });
-    peer.on("error", peerError);
-  };
-
-  function peerError(err) {
-    console.error(err);
-    const msg = err.type === "peer-unavailable"
-      ? "Partie introuvable : vérifie le lien, ou demande à ton adversaire de garder sa page ouverte."
-      : err.type === "unavailable-id" ? "Code déjà utilisé, réessaie." : "Erreur de connexion (" + err.type + ").";
+    window.addEventListener("pagehide", () => { try { c.publish(base + "/presence/" + me, "0", { retain: true, qos: 0 }); } catch (e) {} });
+  }
+  function connFail(msg) {
     $("home-err").textContent = msg; toast(msg);
     $("btn-create").disabled = false; $("btn-join").disabled = false;
-    if (!S) setStatus("Hors ligne", "off");
+    if (!S) { setStatus("Hors ligne", "off"); show("home"); }
   }
 
-  function wireConn(joinName) {
-    conn.on("open", () => {
-      setStatus("Connecté", "on");
-      if (!isHost) conn.send({ t: "join", name: joinName });
-    });
-    conn.on("data", onData);
-    conn.on("close", () => {
-      setStatus("Adversaire déconnecté", "off");
-      toast("Ton adversaire s'est déconnecté.");
-      if (isHost && S) { S.players[1] = null; S.phase = "lobby"; conn = null; broadcast(); }
-    });
-    conn.on("error", (e) => console.error(e));
+  /* hôte : création */
+  $("btn-create").onclick = () => {
+    const name = getName(); if (!name) return;
+    isHost = true; me = 0; room = code();
+    $("btn-create").disabled = true;
+    connect(() => {
+      S = newState(name); S.code = room;
+      store.set("pb-host-" + room, true);
+      history.replaceState(null, "", inviteUrl());
+      showInvite();
+      broadcast();
+    }, connFail);
+  };
+  function showInvite() {
+    $("invite-link").value = inviteUrl();
+    $("invite").classList.remove("hidden");
+    if (navigator.share) $("btn-share").classList.remove("hidden");
+  }
+
+  /* invité : rejoindre */
+  let joinName = "", lastJoinSent = 0;
+  $("btn-join").onclick = () => {
+    const name = getName(); if (!name) return;
+    $("btn-join").disabled = true;
+    startGuest(name);
+  };
+  function startGuest(name) {
+    isHost = false; me = 1; room = joinCode; joinName = name;
+    store.set("pb-guest-" + room, name);
+    show("lobby"); $("lobby-players").innerHTML = ""; $("lobby-wait").textContent = "Connexion à la partie…";
+    $("settings").classList.add("hidden"); $("btn-start").classList.add("hidden");
+    connect(() => sendJoinIfNeeded(true), connFail);
+  }
+  function sendJoinIfNeeded(force) {
+    if (isHost || !client) return;
+    if (S && S.players[1] && S.players[1].pid === pid && S.players[1].name === joinName) return;
+    if (!force && Date.now() - lastJoinSent < 1500) return;
+    lastJoinSent = Date.now();
+    client.publish(TOPIC(room) + "/act", JSON.stringify({ t: "join", name: joinName, pid }), { qos: 1 });
+  }
+
+  /* reprise automatique après rafraîchissement */
+  function resume() {
+    if (!joinCode) return;
+    const saved = store.get("pb-state-" + joinCode);
+    if (store.get("pb-host-" + joinCode) && saved) {
+      isHost = true; me = 0; room = joinCode; S = saved;
+      showInvite(); render(); setStatus("Reconnexion…", "wait");
+      connect(() => { rearmTimers(); broadcast(); }, (msg) => { toast(msg); setStatus("Hors ligne", "off"); });
+      return;
+    }
+    const gName = store.get("pb-guest-" + joinCode);
+    if (gName) { $("name").value = gName; startGuest(gName); }
   }
 
   /* ---------- réseau ---------- */
-  function onData(m) {
-    if (!m || !m.t) return;
-    if (isHost) {
-      if (m.t === "join") {
-        S.players[1] = { name: String(m.name).slice(0, 16), score: 0 };
-        S.phase = "lobby"; broadcast();
-        toast(S.players[1].name + " a rejoint la partie !");
-      } else act(1, m);
-    } else {
-      if (m.t === "state") { S = m.s; render(); }
-      else if (m.t === "full") { toast("Cette partie est déjà complète."); setStatus("Partie complète", "off"); }
+  function onAct(m) {
+    if (!isHost || !S || !m || !m.t) return;
+    if (m.t === "join") {
+      const cur = S.players[1];
+      if (cur && cur.pid !== m.pid && oppOnline) { broadcast(); return; } // partie complète
+      const name = String(m.name || "Joueur").slice(0, 16);
+      if (cur && cur.pid === m.pid) cur.name = name;
+      else {
+        S.players[1] = { name, score: 0, pid: m.pid };
+        if (S.phase !== "lobby") { S.phase = "lobby"; S.round = 0; S.used = []; S.history = []; S.players[0].score = 0; }
+        toast(name + " a rejoint la partie !");
+      }
+      oppOnline = true;
+      broadcast(); return;
     }
+    if (!S.players[1] || m.pid !== S.players[1].pid) return;
+    if (m.t === "leave") { if (S.phase === "lobby" || S.phase === "end") { S.players[1] = null; S.phase = "lobby"; } broadcast(); return; }
+    act(1, m);
   }
-  function send(m) { if (isHost) act(0, m); else if (conn && conn.open) conn.send(m); }
+  function onState(m) {
+    if (isHost || !m || !m.s) return;
+    const st = m.s;
+    if (st.players[1] && st.players[1].pid !== pid) {
+      client.end(true); store.del("pb-guest-" + room);
+      S = null; show("home"); $("btn-join").disabled = true;
+      $("home-err").textContent = "Cette partie est déjà complète."; setStatus("Partie complète", "off");
+      return;
+    }
+    S = st; render(); refreshStatus();
+    sendJoinIfNeeded(false);
+  }
+  function send(m) {
+    if (isHost) act(0, m);
+    else if (client) client.publish(TOPIC(room) + "/act", JSON.stringify(Object.assign({ pid }, m)), { qos: 1 });
+  }
   function broadcast() {
-    if (conn && conn.open) conn.send({ t: "state", s: S });
-    render();
+    if (!S) return;
+    store.set("pb-state-" + room, S);
+    if (client) client.publish(TOPIC(room) + "/state", JSON.stringify({ s: S }), { retain: true, qos: 1 });
+    render(); refreshStatus();
   }
+  function leave() {
+    if (!confirm("Quitter la partie ?")) return;
+    if (!isHost && client) send({ t: "leave" });
+    if (isHost && client) client.publish(TOPIC(room) + "/state", "", { retain: true, qos: 1 });
+    ["pb-host-", "pb-state-", "pb-guest-"].forEach((k) => store.del(k + room));
+    Object.keys(localStorage).filter((k) => k.startsWith("pb-ans-" + room)).forEach((k) => localStorage.removeItem(k));
+    setTimeout(() => { location.href = location.pathname + (testBroker ? "?broker=" + encodeURIComponent(testBroker) : ""); }, 300);
+  }
+  $("btn-leave").onclick = leave;
 
   /* ---------- logique (hôte uniquement) ---------- */
   function loadCustom() { try { return (JSON.parse(localStorage.getItem("pb-custom")) || []).slice(0, 20); } catch (e) { return []; } }
   function newState(name) {
     return {
       phase: "lobby", code: "",
-      players: [{ name, score: 0 }, null],
+      players: [{ name, score: 0, pid }, null],
       cats: DEFAULT_CATS.slice(), custom: loadCustom(), rounds: 5, time: 120, excludeHard: true,
-      round: 0, used: [], letter: null, spin: null, remaining: 0, playId: 0,
+      round: 0, used: [], letter: null, spin: null, endsAt: 0, playId: 0,
       answers: [null, null], valid: null, ready: [false, false], stopper: null, history: [],
     };
   }
@@ -181,10 +262,9 @@
         if (S.phase !== "spin" || S.spin) return;
         const av = available();
         const idx = Math.floor(Math.random() * av.length);
-        S.spin = { id: Math.random().toString(36).slice(2), letters: av, idx, jitter: (Math.random() - .5) * .7, extra: 5 + Math.floor(Math.random() * 3), by: p };
+        S.spin = { id: Math.random().toString(36).slice(2), letters: av, idx, jitter: (Math.random() - .5) * .7, extra: 5 + Math.floor(Math.random() * 3), by: p, at: Date.now() };
         S.letter = av[idx];
-        clearTimeout(spinT);
-        spinT = setTimeout(beginPlay, SPIN_MS + 900);
+        rearmTimers();
         break;
       case "stop":
         if (S.phase !== "play") return;
@@ -223,16 +303,20 @@
     S.answers = [null, null]; S.valid = null; S.stopper = null; S.ready = [false, false];
   }
   function beginPlay() {
+    if (S.phase !== "spin" || !S.spin) return;
     S.used.push(S.letter);
     S.phase = "play"; S.playId++;
-    S.remaining = S.time * 1000;
-    const end = Date.now() + S.remaining;
-    clearInterval(tickT);
-    if (S.time > 0) tickT = setInterval(() => {
-      if (S.phase !== "play") return clearInterval(tickT);
-      if (Date.now() >= end) { S.stopper = -1; endPlay(); broadcast(); }
-    }, 250);
+    S.endsAt = S.time > 0 ? Date.now() + S.time * 1000 : 0;
+    rearmTimers();
     broadcast();
+  }
+  function rearmTimers() {
+    clearInterval(tickT); clearTimeout(spinT);
+    if (S.phase === "spin" && S.spin) spinT = setTimeout(beginPlay, Math.max(0, S.spin.at + SPIN_MS + 900 - Date.now()));
+    if (S.phase === "play" && S.endsAt) tickT = setInterval(() => {
+      if (S.phase !== "play") return clearInterval(tickT);
+      if (Date.now() >= S.endsAt) { S.stopper = -1; endPlay(); broadcast(); }
+    }, 250);
   }
   function endPlay() { clearInterval(tickT); S.phase = "collect"; }
   function startReview() {
@@ -263,14 +347,16 @@
     if (!S) return;
     const phase = S.phase === "collect" ? "play" : S.phase;
     show(phase);
+    $("btn-leave").classList.remove("hidden");
     ({ lobby: renderLobby, spin: renderSpin, play: renderPlay, review: renderReview, end: renderEnd })[phase]();
   }
   const pname = (p) => (S.players[p] ? S.players[p].name : "…");
 
   function renderLobby() {
+    $("settings").classList.remove("hidden");
     const pl = $("lobby-players");
     pl.innerHTML = [0, 1].map((p) => S.players[p]
-      ? `<div class="player p${p}"><span class="dot"></span>${esc(S.players[p].name)}<span class="tag">${p === 0 ? "hôte" : "invité"}${p === me ? " · toi" : ""}</span></div>`
+      ? `<div class="player p${p}"><span class="dot"></span>${esc(S.players[p].name)}<span class="tag">${p === 0 ? "hôte" : "invité"}${p === me ? " · toi" : oppOnline ? "" : " · hors ligne"}</span></div>`
       : `<div class="player empty"><span class="dot"></span>En attente d'un joueur…</div>`).join("");
     $("settings").classList.toggle("readonly", !isHost);
     $("set-rounds").value = S.rounds; $("set-time").value = S.time; $("set-hard").checked = S.excludeHard;
@@ -377,7 +463,13 @@
     lastSpinId = sp.id;
     const n = sp.letters.length, seg = (Math.PI * 2) / n;
     const target = Math.PI * 2 * sp.extra - (sp.idx + 0.5 + sp.jitter) * seg;
-    const t0 = performance.now();
+    const elapsed = Date.now() - (sp.at || Date.now());
+    if (elapsed >= SPIN_MS) { // déjà tournée (ex : page rafraîchie)
+      drawWheel(sp.letters, target); $("hub").textContent = S.letter;
+      $("spin-msg").textContent = `La lettre est ${S.letter} ! Prépare-toi…`;
+      return;
+    }
+    const t0 = performance.now() - Math.max(0, Math.min(elapsed, 1500));
     $("spin-msg").textContent = `${pname(sp.by)} fait tourner la roue…`;
     $("hub").textContent = "?";
     let lastSeg = -1;
@@ -423,7 +515,9 @@
     if (key !== lastPlayKey) {
       lastPlayKey = key;
       form.innerHTML = S.cats.map((c, i) => `<label>${esc(c)}<input data-i="${i}" maxlength="40" placeholder="${esc(S.letter)}…" autocapitalize="words" autocorrect="off" spellcheck="false" enterkeyhint="next"></label>`).join("");
-      localEndsAt = S.time > 0 ? Date.now() + S.remaining : 0;
+      const saved = store.get("pb-ans-" + room + "-" + S.playId) || {};
+      form.querySelectorAll("input").forEach((i) => (i.value = saved[i.dataset.i] || ""));
+      localEndsAt = S.endsAt || 0;
       updateStop();
       const first = form.querySelector("input"); if (first && matchMedia("(pointer:fine)").matches) first.focus();
       clearInterval(timerT); timerT = setInterval(updateTimer, 250); updateTimer();
@@ -437,6 +531,9 @@
         sentAnswersFor = key;
         const who = S.stopper === -1 ? "Temps écoulé !" : S.stopper === me ? "Tu as dit STOP !" : pname(S.stopper) + " a dit STOP !";
         toast(who); ding();
+      }
+      // (r)envoie mes réponses tant que l'hôte ne les a pas reçues
+      if (!S.answers[me]) {
         const a = {}; form.querySelectorAll("input").forEach((i) => (a[i.dataset.i] = i.value));
         send({ t: "answers", a, round: S.round });
       }
@@ -459,7 +556,11 @@
     $("btn-stop").disabled = S.phase !== "play" || left > 0;
     $("stop-hint").textContent = left ? `Encore ${left} case${left > 1 ? "s" : ""} à remplir pour crier STOP.` : "Tout est rempli : crie STOP !";
   }
-  $("answers").addEventListener("input", updateStop);
+  $("answers").addEventListener("input", () => {
+    updateStop();
+    const a = {}; $("answers").querySelectorAll("input").forEach((i) => (a[i.dataset.i] = i.value));
+    store.set("pb-ans-" + room + "-" + S.playId, a);
+  });
   $("answers").addEventListener("submit", (e) => e.preventDefault());
   $("answers").addEventListener("keydown", (e) => {
     if (e.key !== "Enter") return; e.preventDefault();
@@ -505,5 +606,6 @@
   $("btn-again").onclick = () => { $("btn-again").disabled = true; send({ t: "ready" }); };
 
   drawWheel(ALL_LETTERS.filter((l) => !HARD.includes(l)), 0);
+  resume();
   window.addEventListener("beforeunload", (e) => { if (S && S.phase !== "lobby" && S.phase !== "end") { e.preventDefault(); e.returnValue = ""; } });
 })();
