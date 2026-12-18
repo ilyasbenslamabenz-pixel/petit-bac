@@ -14,7 +14,9 @@
   const ALL_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
   const HARD = ["K", "Q", "W", "X", "Y", "Z"];
   const SPIN_MS = 4800;
-  const COLORS = ["#ff5a4e", "#ffc23d", "#3d7bfd", "#22b573", "#a46cf5", "#ff8a3d", "#18b4c9", "#f25aa3"];
+  // Roue : même famille de teintes que l'interface (corail, abricot, or, menthe, sarcelle, ciel, indigo, prune)
+  const COLORS = ["#ef5b4b", "#f5874f", "#f2b33d", "#2bb07f", "#1f9e9a", "#4aa3df", "#5161e8", "#8a5be0"];
+  const BONUS_FULL = 10, BONUS_STOP = 5;
 
   const $ = (id) => document.getElementById(id);
   const params = new URLSearchParams(location.search);
@@ -52,7 +54,7 @@
     const t = $("toast"); t.textContent = msg; t.classList.add("show");
     clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("show"), 2600);
   }
-  function setStatus(txt, cls) { const s = $("status"); s.textContent = txt; s.className = "status " + cls; }
+  function setStatus(txt, cls) { $("status-txt").textContent = txt; $("status").className = "status " + cls; }
   function refreshStatus() {
     if (!client || !client.connected) return setStatus("Reconnexion…", "wait");
     if (!S || !S.players[1 - me]) return setStatus(isHost ? "En attente de l'adversaire" : "Connexion à la partie…", "wait");
@@ -324,22 +326,28 @@
     [0, 1].forEach((p) => S.cats.forEach((c, i) => (S.valid[p][i] = !!S.answers[p][i] && startsWith(S.answers[p][i], S.letter))));
     S.phase = "review";
   }
-  function points() {
-    const pts = [{}, {}], tot = [0, 0];
-    S.cats.forEach((c, i) => {
-      const a = [0, 1].map((p) => S.valid[p][i] ? norm(S.answers[p][i]) : null);
+  function points(st = S) {
+    const pts = [{}, {}], tot = [0, 0], bonus = [[], []];
+    st.cats.forEach((c, i) => {
+      const a = [0, 1].map((p) => st.valid[p][i] ? norm(st.answers[p][i]) : null);
       [0, 1].forEach((p) => {
         let v = 0;
         if (a[p]) v = a[p] === a[1 - p] ? 5 : (a[1 - p] ? 10 : 15);
         pts[p][i] = v; tot[p] += v;
       });
     });
-    return { pts, tot };
+    [0, 1].forEach((p) => {
+      const full = st.cats.length > 0 && st.cats.every((c, i) => st.valid[p][i]);
+      if (full) { bonus[p].push({ label: "Carton plein", v: BONUS_FULL }); tot[p] += BONUS_FULL; }
+      if (full && st.stopper === p) { bonus[p].push({ label: "STOP gagnant", v: BONUS_STOP }); tot[p] += BONUS_STOP; }
+    });
+    return { pts, tot, bonus };
   }
   function commitScores() {
-    const { tot } = points();
+    const { pts, tot, bonus } = points();
     S.players[0].score += tot[0]; S.players[1].score += tot[1];
-    S.history.push({ letter: S.letter, pts: tot });
+    const uniq = [0, 1].map((p) => Object.values(pts[p]).filter((v) => v === 15).length);
+    S.history.push({ letter: S.letter, pts: tot, uniq, full: bonus.map((b) => b.length > 0), stop: S.stopper });
   }
 
   /* ---------- rendu ---------- */
@@ -348,16 +356,40 @@
     const phase = S.phase === "collect" ? "play" : S.phase;
     show(phase);
     $("btn-leave").classList.remove("hidden");
+    renderScorebar(phase);
     ({ lobby: renderLobby, spin: renderSpin, play: renderPlay, review: renderReview, end: renderEnd })[phase]();
   }
   const pname = (p) => (S.players[p] ? S.players[p].name : "…");
+  const initial = (p) => esc((pname(p).trim()[0] || "?"));
+  const avatar = (p, extra = "") => `<span class="av p${p} ${extra}">${initial(p)}</span>`;
+  const shown = [null, null];
+  function renderScorebar(phase) {
+    const on = phase !== "lobby" && S.players[1];
+    $("scorebar").classList.toggle("hidden", !on);
+    if (!on) { shown[0] = shown[1] = null; return; }
+    [0, 1].forEach((p) => {
+      $("sb-av" + p).textContent = pname(p).trim()[0] || "?";
+      $("sb-av" + p).classList.toggle("off", p !== me && !oppOnline);
+      $("sb-name" + p).textContent = pname(p);
+      const v = S.players[p].score;
+      if (shown[p] !== null && shown[p] !== v) { countUp($("sb-score" + p), shown[p], v); const el = $("sb-score" + p); el.classList.remove("bump"); void el.offsetWidth; el.classList.add("bump"); }
+      else $("sb-score" + p).textContent = v;
+      shown[p] = v;
+    });
+    $("sb-round").textContent = phase === "end" ? "Terminé" : `Manche ${S.round}/${S.rounds}`;
+  }
+  function countUp(el, from, to, ms = 900) {
+    const t0 = performance.now();
+    const f = (t) => { const k = Math.min(1, (t - t0) / ms), e = 1 - Math.pow(1 - k, 3); el.textContent = Math.round(from + (to - from) * e); if (k < 1) requestAnimationFrame(f); };
+    requestAnimationFrame(f);
+  }
 
   function renderLobby() {
     $("settings").classList.remove("hidden");
-    const pl = $("lobby-players");
-    pl.innerHTML = [0, 1].map((p) => S.players[p]
-      ? `<div class="player p${p}"><span class="dot"></span>${esc(S.players[p].name)}<span class="tag">${p === 0 ? "hôte" : "invité"}${p === me ? " · toi" : oppOnline ? "" : " · hors ligne"}</span></div>`
-      : `<div class="player empty"><span class="dot"></span>En attente d'un joueur…</div>`).join("");
+    const card = (p) => S.players[p]
+      ? `<div class="pcard p${p}">${avatar(p, p !== me && !oppOnline ? "off" : "")}<b>${esc(S.players[p].name)}</b><small>${p === 0 ? "Hôte" : "Invité"}${p === me ? " · toi" : oppOnline ? "" : " · hors ligne"}</small></div>`
+      : `<div class="pcard empty"><span class="av">?</span><b class="muted">En attente…</b><small>Envoie le lien !</small></div>`;
+    $("lobby-players").innerHTML = card(0) + `<span class="vs">VS</span>` + card(1);
     $("settings").classList.toggle("readonly", !isHost);
     $("set-rounds").value = S.rounds; $("set-time").value = S.time; $("set-hard").checked = S.excludeHard;
     $("set-rounds").disabled = $("set-time").disabled = $("set-hard").disabled = !isHost;
@@ -367,7 +399,7 @@
     $("cat-count").textContent = `${S.cats.length} / ${MAX_CATS} choisies`;
     $("cat-list").innerHTML = pool.map((c) => {
       const on = S.cats.includes(c), mine = (S.custom || []).includes(c);
-      return `<button type="button" class="chip ${on ? "on" : ""} ${mine ? "mine" : ""}" data-c="${esc(c)}" ${isHost ? "" : "disabled"}>${on ? "✓ " : ""}${esc(c)}${mine && isHost ? `<span class="del" data-del="${esc(c)}" title="Supprimer">×</span>` : ""}</button>`;
+      return `<button type="button" class="chip ${on ? "on" : ""} ${mine ? "mine" : ""}" data-c="${esc(c)}" ${isHost ? "" : "disabled"}>${esc(c)}${mine && isHost ? `<span class="del" data-del="${esc(c)}" title="Supprimer">×</span>` : ""}</button>`;
     }).join("");
     $("cat-order").innerHTML = S.cats.length ? "Dans la partie : " + S.cats.map(esc).join(" · ") : "Aucune catégorie choisie.";
     $("btn-start").classList.toggle("hidden", !isHost);
@@ -425,40 +457,63 @@
 
   /* --- roue --- */
   const cv = $("wheel"), ctx = cv.getContext("2d");
-  function drawWheel(letters, rot) {
-    const W = cv.width, R = W / 2 - 8, c = W / 2, n = letters.length, seg = (Math.PI * 2) / n;
+  function shade(hex, k) { // k<0 assombrit, k>0 éclaircit
+    const n = parseInt(hex.slice(1), 16), f = (c) => Math.round(k < 0 ? c * (1 + k) : c + (255 - c) * k);
+    return `rgb(${f(n >> 16)},${f((n >> 8) & 255)},${f(n & 255)})`;
+  }
+  function drawWheel(letters, rot, lit = -1) {
+    const W = cv.width, c = W / 2, R = W / 2 - 34, n = letters.length, seg = (Math.PI * 2) / n;
     ctx.clearRect(0, 0, W, W);
     ctx.save(); ctx.translate(c, c);
-    ctx.beginPath(); ctx.arc(0, 0, R + 6, 0, Math.PI * 2); ctx.fillStyle = "#2b2340"; ctx.fill();
+    // jante
+    let g = ctx.createLinearGradient(0, -c, 0, c); g.addColorStop(0, "#2d2950"); g.addColorStop(1, "#141226");
+    ctx.beginPath(); ctx.arc(0, 0, R + 28, 0, Math.PI * 2); ctx.fillStyle = g; ctx.fill();
+    ctx.beginPath(); ctx.arc(0, 0, R + 6, 0, Math.PI * 2); ctx.fillStyle = "#f2b33d"; ctx.fill();
+    // ampoules
+    const bulbs = 24, phase = Math.floor(performance.now() / 160) % 2;
+    for (let i = 0; i < bulbs; i++) {
+      const a = (i / bulbs) * Math.PI * 2, on = (i + phase) % 2 === 0;
+      ctx.beginPath(); ctx.arc(Math.cos(a) * (R + 17), Math.sin(a) * (R + 17), 5.5, 0, Math.PI * 2);
+      ctx.fillStyle = on ? "#fff4cf" : "#8a7a4c"; ctx.shadowColor = on ? "#ffd776" : "transparent"; ctx.shadowBlur = on ? 12 : 0; ctx.fill();
+    }
+    ctx.shadowBlur = 0;
+    // secteurs
     for (let i = 0; i < n; i++) {
-      const a0 = rot + i * seg - Math.PI / 2;
+      const a0 = rot + i * seg - Math.PI / 2, col = COLORS[i % COLORS.length];
+      const rg = ctx.createRadialGradient(0, 0, R * 0.15, 0, 0, R);
+      rg.addColorStop(0, shade(col, 0.28)); rg.addColorStop(1, i === lit ? shade(col, 0.15) : col);
       ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, R, a0, a0 + seg); ctx.closePath();
-      ctx.fillStyle = COLORS[i % COLORS.length]; ctx.fill();
-      ctx.strokeStyle = "rgba(255,255,255,.55)"; ctx.lineWidth = 2; ctx.stroke();
+      ctx.fillStyle = rg; ctx.fill();
+      ctx.strokeStyle = "rgba(255,255,255,.7)"; ctx.lineWidth = 2.5; ctx.stroke();
       ctx.save(); ctx.rotate(a0 + seg / 2);
-      ctx.fillStyle = "#fff"; ctx.font = `700 ${Math.min(40, 560 / n + 12)}px Fredoka, sans-serif`;
-      ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      ctx.shadowColor = "rgba(0,0,0,.25)"; ctx.shadowBlur = 3;
-      ctx.translate(R * 0.8, 0); ctx.rotate(Math.PI / 2); ctx.fillText(letters[i], 0, 0);
+      ctx.translate(R * 0.79, 0); ctx.rotate(Math.PI / 2);
+      ctx.font = `700 ${Math.min(46, 600 / n + 14)}px Fredoka, sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillStyle = "rgba(0,0,0,.18)"; ctx.fillText(letters[i], 0, 2.5);
+      ctx.fillStyle = "#fff"; ctx.fillText(letters[i], 0, 0);
       ctx.restore();
     }
-    for (let i = 0; i < n; i++) { // petits plots
-      const a = rot + i * seg - Math.PI / 2;
-      ctx.beginPath(); ctx.arc(Math.cos(a) * (R + 1), Math.sin(a) * (R + 1), 4, 0, Math.PI * 2); ctx.fillStyle = "#ffe9a8"; ctx.fill();
-    }
+    // reflet
+    const sh = ctx.createLinearGradient(0, -R, 0, R); sh.addColorStop(0, "rgba(255,255,255,.22)"); sh.addColorStop(.5, "rgba(255,255,255,0)");
+    ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2); ctx.fillStyle = sh; ctx.fill();
     ctx.restore();
   }
+  let idleT = null;
+  function idleWheel(letters) { // ampoules qui clignotent au repos
+    cancelAnimationFrame(idleT);
+    const f = () => { if (S && S.phase === "spin" && !S.spin) { drawWheel(letters, wheelRot); idleT = requestAnimationFrame(f); } };
+    idleT = requestAnimationFrame(f);
+  }
   function renderSpin() {
-    $("spin-round").textContent = `Manche ${S.round} / ${S.rounds}`;
+    $("used-letters").innerHTML = S.used.map((l) => `<span>${l}</span>`).join("");
     const sp = S.spin;
     if (!sp) {
       wheelLetters = available(); wheelRot = 0; lastSpinId = null;
-      drawWheel(wheelLetters, 0); $("hub").textContent = "?";
+      drawWheel(wheelLetters, 0); idleWheel(wheelLetters); $("hub").textContent = "?";
       $("btn-spin").disabled = false; $("btn-spin").classList.remove("hidden");
       $("spin-msg").textContent = "N'importe quel joueur peut lancer la roue.";
       return;
     }
-    $("btn-spin").disabled = true;
+    $("btn-spin").disabled = true; cancelAnimationFrame(idleT);
     if (sp.id === lastSpinId) return;
     lastSpinId = sp.id;
     const n = sp.letters.length, seg = (Math.PI * 2) / n;
@@ -477,19 +532,37 @@
       const k = Math.min(1, (t - t0) / SPIN_MS);
       const e = 1 - Math.pow(1 - k, 4);
       const rot = target * e;
-      drawWheel(sp.letters, rot);
       const under = ((Math.floor(((-rot % (Math.PI * 2)) + Math.PI * 4) % (Math.PI * 2) / seg)) % n + n) % n;
+      drawWheel(sp.letters, rot, under);
       if (under !== lastSeg) { lastSeg = under; $("hub").textContent = sp.letters[under]; tick(); }
       if (k < 1 && lastSpinId === sp.id) requestAnimationFrame(frame);
       else if (k >= 1) {
         $("hub").textContent = S.letter; $("hub").classList.remove("pop"); void $("hub").offsetWidth; $("hub").classList.add("pop");
         $("spin-msg").textContent = `La lettre est ${S.letter} ! Prépare-toi…`;
-        ding();
+        ding(); confetti(70);
       }
     };
     requestAnimationFrame(frame);
   }
   $("btn-spin").onclick = () => { $("btn-spin").disabled = true; unlockAudio(); send({ t: "spin" }); };
+
+  /* --- confettis --- */
+  const cf = $("confetti"), cx = cf.getContext("2d"); let parts = [], cfRun = false;
+  function confetti(n) {
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const dpr = Math.min(2, devicePixelRatio || 1); cf.width = innerWidth * dpr; cf.height = innerHeight * dpr; cx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    for (let i = 0; i < n; i++) parts.push({ x: innerWidth / 2 + (Math.random() - .5) * 80, y: innerHeight * .35, vx: (Math.random() - .5) * 14, vy: -Math.random() * 13 - 4, r: Math.random() * Math.PI, vr: (Math.random() - .5) * .4, w: 6 + Math.random() * 6, h: 8 + Math.random() * 8, c: COLORS[i % COLORS.length], life: 0 });
+    if (!cfRun) { cfRun = true; requestAnimationFrame(cfStep); }
+  }
+  function cfStep() {
+    cx.clearRect(0, 0, innerWidth, innerHeight);
+    parts = parts.filter((p) => p.y < innerHeight + 40 && p.life < 260);
+    parts.forEach((p) => {
+      p.vy += 0.35; p.vx *= 0.985; p.x += p.vx; p.y += p.vy; p.r += p.vr; p.life++;
+      cx.save(); cx.translate(p.x, p.y); cx.rotate(p.r); cx.fillStyle = p.c; cx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h * Math.abs(Math.cos(p.r * 2))); cx.restore();
+    });
+    if (parts.length) requestAnimationFrame(cfStep); else { cfRun = false; cx.clearRect(0, 0, innerWidth, innerHeight); }
+  }
 
   /* --- sons --- */
   let ac = null;
@@ -508,13 +581,12 @@
   /* --- jeu --- */
   let timerT = null;
   function renderPlay() {
-    $("play-letter").textContent = S.letter;
-    $("play-round").textContent = `Manche ${S.round} / ${S.rounds}`;
+    $("play-letter").textContent = S.letter; $("play-letter2").textContent = S.letter;
     const key = S.code + ":" + S.playId;
     const form = $("answers");
     if (key !== lastPlayKey) {
       lastPlayKey = key;
-      form.innerHTML = S.cats.map((c, i) => `<label>${esc(c)}<input data-i="${i}" maxlength="40" placeholder="${esc(S.letter)}…" autocapitalize="words" autocorrect="off" spellcheck="false" enterkeyhint="next"></label>`).join("");
+      form.innerHTML = S.cats.map((c, i) => `<label class="q"><span><i>${i + 1}</i>${esc(c)}</span><input data-i="${i}" maxlength="40" placeholder="${esc(S.letter)}…" autocapitalize="words" autocorrect="off" spellcheck="false" enterkeyhint="next"></label>`).join("");
       const saved = store.get("pb-ans-" + room + "-" + S.playId) || {};
       form.querySelectorAll("input").forEach((i) => (i.value = saved[i.dataset.i] || ""));
       localEndsAt = S.endsAt || 0;
@@ -540,19 +612,24 @@
     }
   }
   function updateTimer() {
-    const el = $("timer");
-    if (!localEndsAt) { el.textContent = "∞"; return; }
+    const el = $("timer"), ring = $("ring"), fg = $("ring-fg"), C = 119.4;
+    if (!localEndsAt) { el.textContent = "∞"; fg.style.strokeDashoffset = 0; ring.className = "ring"; return; }
     const ms = Math.max(0, localEndsAt - Date.now()), s = Math.ceil(ms / 1000);
     el.textContent = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
-    el.classList.toggle("low", s <= 10 && S.phase === "play");
+    const frac = Math.min(1, ms / (S.time * 1000));
+    fg.style.strokeDashoffset = C * (1 - frac);
+    ring.className = "ring" + (S.phase !== "play" ? "" : s <= 10 ? " low" : frac < 0.35 ? " mid" : "");
   }
   function updateStop() {
     const ins = [...$("answers").querySelectorAll("input")];
     ins.forEach((i) => {
-      i.classList.toggle("ok", !!i.value.trim() && startsWith(i.value, S.letter));
-      i.classList.toggle("bad", !!i.value.trim() && !startsWith(i.value, S.letter));
+      const q = i.parentElement, v = i.value.trim();
+      q.classList.toggle("ok", !!v && startsWith(v, S.letter));
+      q.classList.toggle("bad", !!v && !startsWith(v, S.letter));
     });
     const left = ins.filter((i) => !i.value.trim()).length;
+    $("progress-bar").style.width = (ins.length ? (100 * (ins.length - left)) / ins.length : 0) + "%";
+    $("play-progress").textContent = `${ins.length - left} / ${ins.length} catégories remplies`;
     $("btn-stop").disabled = S.phase !== "play" || left > 0;
     $("stop-hint").textContent = left ? `Encore ${left} case${left > 1 ? "s" : ""} à remplir pour crier STOP.` : "Tout est rempli : crie STOP !";
   }
@@ -570,21 +647,28 @@
   $("btn-stop").onclick = () => { $("btn-stop").disabled = true; send({ t: "stop" }); };
 
   /* --- correction --- */
+  const ptClass = (v) => (v === 15 ? "gold" : v === 10 ? "mint" : v === 5 ? "blue" : "zero");
+  let reviewShown = "";
   function renderReview() {
-    const { pts, tot } = points();
-    $("review-title").textContent = `Correction — lettre ${S.letter}`;
+    const { pts, tot, bonus } = points();
+    $("review-letter").textContent = S.letter;
     const cell = (p, i) => {
-      const a = S.answers[p][i], who = `<span class="who p${p}">${esc(pname(p))}${me === p ? " (toi)" : ""}</span>`;
-      if (!a) return `<div class="ans empty">${who}<span class="row"><span class="txt">—</span><span class="pts">0</span></span></div>`;
+      const a = S.answers[p][i], who = `<span class="who">${avatar(p)}${esc(pname(p))}${me === p ? " (toi)" : ""}</span>`;
+      if (!a) return `<div class="ans empty">${who}<span class="row"><span class="txt">Pas de réponse</span><span class="pt zero">0</span></span></div>`;
       const ok = S.valid[p][i];
-      return `<button class="ans ${ok ? "valid" : "invalid"}" data-p="${p}" data-c="${i}">${who}<span class="row"><span class="txt">${esc(a)}</span><span class="pts">${ok ? "+" + pts[p][i] : "✗"}</span></span></button>`;
+      return `<button class="ans ${ok ? "valid" : "invalid"}" data-p="${p}" data-c="${i}" aria-label="${ok ? "Refuser" : "Valider"}">${who}<span class="row"><span class="txt">${esc(a)}</span><span class="pt ${ok ? ptClass(pts[p][i]) : "zero"}">${ok ? "+" + pts[p][i] : "✗"}</span></span></button>`;
     };
     $("review-table").innerHTML = S.cats.map((c, i) => `<div class="rcat"><div class="rname">${esc(c)}</div><div class="rpair">${cell(0, i)}${cell(1, i)}</div></div>`).join("");
-    $("review-scores").innerHTML = [0, 1].map((p) => `<div class="score p${p}">${esc(pname(p))}<b>+${tot[p]}</b><small>Total : ${S.players[p].score + tot[p]} pts</small></div>`).join("");
+    $("review-scores").innerHTML = [0, 1].map((p) => `<div class="rs p${p}"><div class="head">${avatar(p)}${esc(pname(p))}</div>
+      <div class="gain" id="gain${p}">+${tot[p]}</div>
+      <div class="bonus">${bonus[p].map((b) => `<span>${b.label} +${b.v}</span>`).join("")}</div>
+      <div class="total">Total : ${S.players[p].score + tot[p]} pts</div></div>`).join("");
+    const key = S.code + ":" + S.round;
+    if (reviewShown !== key) { reviewShown = key; [0, 1].forEach((p) => { const el = $("gain" + p); el.textContent = "+0"; countUp({ set textContent(v) { el.textContent = "+" + v; } }, 0, tot[p], 1100); }); }
     const last = S.round >= S.rounds || available().length === 0;
-    $("btn-next").textContent = last ? "Voir les résultats" : "Manche suivante";
+    $("btn-next").textContent = last ? "Voir les résultats 🏆" : "Manche suivante →";
     $("btn-next").disabled = S.ready[me];
-    $("review-wait").textContent = S.ready[me] ? `En attente de ${pname(1 - me)}…` : S.ready[1 - me] ? `${pname(1 - me)} est prêt·e !` : "Barème : 15 pts si seul à répondre, 10 pts si réponse différente, 5 pts si même réponse.";
+    $("review-wait").textContent = S.ready[me] ? `En attente de ${pname(1 - me)}…` : S.ready[1 - me] ? `${pname(1 - me)} est prêt·e !` : "Les deux joueurs doivent valider pour continuer.";
   }
   $("review-table").onclick = (e) => {
     const b = e.target.closest("button.ans"); if (!b) return;
@@ -593,19 +677,31 @@
   $("btn-next").onclick = () => { $("btn-next").disabled = true; send({ t: "ready" }); };
 
   /* --- fin --- */
+  let endShown = "";
   function renderEnd() {
     const s = S.players.map((p) => p.score);
     const winner = s[0] === s[1] ? -1 : s[0] > s[1] ? 0 : 1;
-    $("end-title").textContent = winner === -1 ? "Égalité parfaite !" : winner === me ? "Tu as gagné ! 🎉" : `${pname(winner)} a gagné !`;
-    $("end-scores").innerHTML = [0, 1].map((p) => `<div class="score p${p} ${winner === p ? "win" : ""}">${winner === p ? "🏆 " : ""}${esc(pname(p))}<b>${s[p]}</b><small>points</small></div>`).join("");
-    $("end-history").innerHTML = `<tr><th>Lettre</th><th>${esc(pname(0))}</th><th>${esc(pname(1))}</th></tr>` +
-      S.history.map((h) => `<tr><td>${h.letter}</td><td>${h.pts[0]}</td><td>${h.pts[1]}</td></tr>`).join("");
+    $("end-trophy").textContent = winner === -1 ? "🤝" : "🏆";
+    $("end-title").textContent = winner === -1 ? "Égalité parfaite !" : winner === me ? "Victoire ! Bravo 🎉" : `${pname(winner)} remporte la partie !`;
+    $("end-scores").innerHTML = [0, 1].map((p) => `<div class="pod p${p} ${winner === p ? "win" : ""}">${winner === p ? `<span class="crown">👑</span>` : ""}${avatar(p)}<b>${esc(pname(p))}${p === me ? " (toi)" : ""}</b><div class="big">${s[p]}</div><small>points</small></div>`).join("");
+    const H = S.history;
+    const best = [0, 1].map((p) => Math.max(0, ...H.map((h) => h.pts[p])));
+    const uniq = [0, 1].map((p) => H.reduce((a, h) => a + (h.uniq ? h.uniq[p] : 0), 0));
+    const full = [0, 1].map((p) => H.filter((h) => h.full && h.full[p]).length);
+    const stat = (label, arr) => `<div class="stat"><b><span style="color:var(--coral-d)">${arr[0]}</span> · <span style="color:var(--indigo-d)">${arr[1]}</span></b><small>${label}</small></div>`;
+    $("end-stats").innerHTML = stat("Meilleure manche", best) + stat("Réponses uniques", uniq) + stat("Cartons pleins", full);
+    const max = Math.max(1, ...H.map((h) => Math.max(h.pts[0], h.pts[1])));
+    $("end-history").innerHTML = `<div class="legend"><span><i style="background:var(--coral)"></i>${esc(pname(0))}</span><span><i style="background:var(--indigo)"></i>${esc(pname(1))}</span></div>` +
+      H.map((h) => `<div class="hrow"><span class="l">${h.letter}</span><div class="bars">${[0, 1].map((p) => `<div class="bar p${p}"><i style="width:${(80 * h.pts[p]) / max}%"></i><span>${h.pts[p]}</span></div>`).join("")}</div></div>`).join("");
     $("btn-again").disabled = S.ready[me];
     $("end-wait").textContent = S.ready[me] ? `En attente de ${pname(1 - me)}…` : S.ready[1 - me] ? `${pname(1 - me)} veut rejouer !` : "";
+    const key = S.code + ":" + H.length + ":" + s.join(",");
+    if (endShown !== key) { endShown = key; if (winner === me || winner === -1) setTimeout(() => confetti(180), 300); }
   }
   $("btn-again").onclick = () => { $("btn-again").disabled = true; send({ t: "ready" }); };
 
   drawWheel(ALL_LETTERS.filter((l) => !HARD.includes(l)), 0);
+  document.fonts && document.fonts.ready.then(() => { if (!S) drawWheel(ALL_LETTERS.filter((l) => !HARD.includes(l)), 0); else if (S.phase === "spin") { lastSpinId = null; renderSpin(); } });
   resume();
-  window.addEventListener("beforeunload", (e) => { if (S && S.phase !== "lobby" && S.phase !== "end") { e.preventDefault(); e.returnValue = ""; } });
+
 })();
